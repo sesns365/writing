@@ -1,0 +1,58 @@
+name: Publish writing helper
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Collect original public static files
+        run: |
+          python3 - <<'PY'
+          from urllib.request import urlopen
+          from urllib.parse import urljoin,urlsplit
+          from pathlib import Path
+          from html.parser import HTMLParser
+          import re
+          root='https://little-voice-writing.sesns365.chatgpt.site/'
+          queue=[root]
+          class Files(HTMLParser):
+              def handle_starttag(self,tag,attrs):
+                  d=dict(attrs)
+                  if tag in ('script','img','audio','source','video') or tag=='link' and d.get('rel') in ('stylesheet','icon','manifest','preload'):
+                      add(d.get('src') or d.get('href') or '',root)
+          def add(path,base):
+              u=urljoin(base,path)
+              if u.startswith(root) and u not in queue: queue.append(u)
+          for u in queue:
+              path=urlsplit(u).path.lstrip('/') or 'index.html'
+              assert '..' not in path and len(queue)<80
+              dest=Path('public')/path
+              dest.parent.mkdir(parents=True,exist_ok=True)
+              with urlopen(u,timeout=30) as r:
+                  assert r.url.startswith(root)
+                  raw=r.read()
+              if path=='index.html':
+                  s=raw.decode()
+                  assert '語音寫作小幫手' in s and 'app.js' in s
+                  Files().feed(s)
+                  raw=re.sub(r'''(src|href)=(["'])/(?!/)''',r'\1\2./',s).encode()
+              if path.endswith('.css'):
+                  for p in re.findall(r'''url\(["']?([^"')]+)''',raw.decode()): add(p,u)
+              if path.endswith('.js'):
+                  assert not raw.lstrip().startswith(b'<')
+                  for p in re.findall(r'''["']([.\w/-]+\.(?:json|js|woff2|png|svg))["']''',raw.decode()): add(p,u)
+              dest.write_bytes(raw)
+              print(path,len(raw))
+          assert len(list(Path('public').rglob('*.js')))>=7
+          PY
+          find public -name '*.js' -exec node --check {} \;
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - uses: actions/deploy-pages@v4
